@@ -25,7 +25,66 @@ if ($Public) {
 }
 #endregion Variables
 
-task build clean-build, prepare-build-dir, build-script-module
+#region Functions
+function New-BuildItem {
+    param (
+        [Parameter(Mandatory, Position=0)]
+        [string] $Input,
+        [Parameter(Position=1)]
+        [object[]] $Jobs,
+        [ValidateSet(
+          'File',
+          'Directory'
+        )]
+        [string] $Type = 'File',
+        [object] $Source
+    )
+    $pathTypes = @{
+        File = 'Leaf'
+        Directory = 'Container'
+    }
+    $jobsList = @(
+      [ScriptBlock]::Create("New-Item $Input -ItemType $($pathTypes[$Type])")
+    )
+    if ($PSBoundParameters.ContainsKey('Jobs')) {
+        $jobsList += $Jobs
+    }
+    $taskSource = $MyInvocation
+    if ($PSBoundParameters.ContainsKey('Source')) {
+        $taskSource = $Source
+    }
+    $params = @{
+        Name = $Input
+        Source = $taskSource
+        Jobs = $jobsList
+    }
+    task @params
+}
+function file {
+    param (
+        [Parameter(Mandatory, Position=0)]
+        [string] $Input,
+        [Parameter(Position=1)]
+        [object[]] $Jobs
+    )
+    $PSBoundParameters.Source = $MyInvocation
+    echo "Input: $Input"
+    echo $PSBoundParameters
+    New-BuildItem -Type File @PSBoundParameters
+}
+function directory {
+    param (
+        [Parameter(Mandatory, Position=0)]
+        [string] $Input,
+        [Parameter(Position=1)]
+        [object[]] $Jobs
+    )
+    $PSBoundParameters.Source = $MyInvocation
+    New-BuildItem -Type Directory @PSBoundParameters
+}
+#endregion Functions
+
+task build clean-build, prepare-build-dir, build-script-module, something
 
 task prepare-build-dir -Outputs $BuildPath, $moduleScript {
     New-Item $BuildPath -ItemType Directory -Force:$Force | Out-Null
@@ -62,3 +121,4 @@ task clean-build {
 
 task clean clean-build
 
+file foo
