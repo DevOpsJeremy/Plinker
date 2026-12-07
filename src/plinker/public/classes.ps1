@@ -1,3 +1,0 @@
-class Plinker {
-    [hashtable] $Receivers
-}
