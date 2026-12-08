@@ -1,10 +1,12 @@
 param (
     [string] $ModuleName = "Plinker",
+    [Version] $ModuleVersion = $env:MODULE_VERSION,
     [string] $BuildPath = "./_build",
     [string] $ModulePath = "./src/Plinker",
     [string] $LocalRepositoryName = "local",
     [string] $LocalRepositoryPath = "./_registry",
     [switch] $Public,
+    [switch] $Local,
     [switch] $Force,
     [ValidateSet(
         'AllUsers',
@@ -22,6 +24,7 @@ $recurseScriptsParams = @{
 
 $env:PSExecutionPolicyPreference = "Bypass"
 $CI = [boolean]::TryParse($env:CI, [ref] $null)
+$version = $ModuleVersion
 $moduleScript           = Join-Path $BuildPath "${ModuleName}.psm1"
 $moduleManifestSource   = Join-Path $ModulePath "${ModuleName}.psd1"
 $moduleManifest         = Join-Path $BuildPath "${ModuleName}.psd1"
@@ -68,7 +71,7 @@ function directory($Directory) {
 }
 #endregion Funcitions
 
-task build prepare-build-dir, build-script-module, build-manifest
+task build prepare-build-dir, build-script-module, populate-manifest
 
 task prepare-build-dir -Outputs $BuildPath, $moduleScript {
     directory $BuildPath
@@ -101,39 +104,46 @@ task build-script-module assemble-script-module, build-functions -Inputs {
 
 task build-manifest -Inputs $moduleManifestSource -Outputs $moduleManifest prepare-build-dir, {
     Copy-Item $moduleManifestSource $moduleManifest -Force:$Force
+}
+
+task populate-manifest -If {
+    if (-not (Test-Path $moduleManifest)) {
+        return $true
+    }
+    $manifestVersion = (Import-PowerShellDataFile $moduleManifest).ModuleVersion
+    [version] $manifestVersion -ne [version] $version
+} build-manifest, {
     $updateArgs = @{
         Path = $moduleManifest
         ModuleVersion = $version
     }
-    Update-PSModuleManifest @updateArgs
+    Update-PSModuleManifest @updateArgs -Verbose
 }
 
-task register-repo-local -Outputs $LocalRepositoryPath {
+task register-repo -If $Local -Outputs $LocalRepositoryPath {
     directory $LocalRepositoryPath
     Register-PSResourceRepository -Name $LocalRepositoryName -Uri $LocalRepositoryPath -Trusted -Confirm:$false -Force:$Force
 }
 
-task install-local register-repo-local, {
+task install -If $Local register-repo-local, {
     Install-PSResource $ModuleName -Repository $LocalRepositoryName -Confirm:$false -Scope:$ModuleScope -Reinstall:$Force
 }
 
-task import install-local, {
+task import {
     Import-Module $ModuleName -Force:$Force
 }
 
-task import-local build, {
-    Import-Module $moduleManifest -Force:$Force
-}
-
-task publish-local -Inputs (Get-ChildItem $BuildPath) -Outputs (Join-Path $LocalRepositoryPath "${ModuleName}.$($(Import-PowerShellDataFile $moduleManifest).ModuleVersion).nupkg") register-repo-local, {
+task publish -If $Local -Inputs { Get-ChildItem $BuildPath } -Outputs (Join-Path $LocalRepositoryPath "${ModuleName}.${version}.nupkg") build, register-repo, {
     Publish-PSResource -Path $moduleManifest -Repository $LocalRepositoryName -Confirm:$false
 }
-
-task build-local build, publish-local
 
 task clean-build {
     remove $BuildPath
 }
 
-task clean clean-build
+task clean-repository {
+    remove $LocalRepositoryPath
+}
+
+task clean clean-build, clean-repository
 
