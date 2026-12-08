@@ -2,8 +2,15 @@ param (
     [string] $ModuleName = "Plinker",
     [string] $BuildPath = "./_build",
     [string] $ModulePath = "./src/Plinker",
+    [string] $LocalRepositoryName = "local",
+    [string] $LocalRepositoryPath = "./_registry",
     [switch] $Public,
-    [switch] $Force
+    [switch] $Force,
+    [ValidateSet(
+        'AllUsers',
+        'CurrentUser'
+    )]
+    [string] $ModuleScope = 'CurrentUser'
 )
 #region Variables
 $recurseScriptsParams = @{
@@ -15,12 +22,14 @@ $recurseScriptsParams = @{
 
 $env:PSExecutionPolicyPreference = "Bypass"
 $CI = [boolean]::TryParse($env:CI, [ref] $null)
-$moduleScript         = Join-Path $BuildPath "${ModuleName}.psm1"
-$publicPath           = Join-Path $ModulePath 'public'
-$privatePath          = Join-Path $ModulePath 'private'
-$publicFunctionsPath  = Join-Path $publicPath 'functions'
-$privateFunctionsPath  = Join-Path $privatePath 'functions'
-$exportedFunctionPaths = $publicFunctionsPath
+$moduleScript           = Join-Path $BuildPath "${ModuleName}.psm1"
+$moduleManifestSource   = Join-Path $ModulePath "${ModuleName}.psd1"
+$moduleManifest         = Join-Path $BuildPath "${ModuleName}.psd1"
+$publicPath             = Join-Path $ModulePath 'public'
+$privatePath            = Join-Path $ModulePath 'private'
+$publicFunctionsPath    = Join-Path $publicPath 'functions'
+$privateFunctionsPath   = Join-Path $privatePath 'functions'
+$exportedFunctionPaths  = $publicFunctionsPath
 if ($Public) {
     $exportedFunctionPaths += $privateFunctionsPath
 }
@@ -59,7 +68,7 @@ function directory($Directory) {
 }
 #endregion Funcitions
 
-task build prepare-build-dir, build-script-module
+task build prepare-build-dir, build-script-module, build-manifest
 
 task prepare-build-dir -Outputs $BuildPath, $moduleScript {
     directory $BuildPath
@@ -89,6 +98,38 @@ task build-functions -If {
 task build-script-module assemble-script-module, build-functions -Inputs {
     Get-ChildItem $publicPath, $privatePath @recurseScriptsParams
 } -Outputs $moduleScript
+
+task build-manifest -Inputs $moduleManifestSource -Outputs $moduleManifest prepare-build-dir, {
+    Copy-Item $moduleManifestSource $moduleManifest -Force:$Force
+    $updateArgs = @{
+        Path = $moduleManifest
+        ModuleVersion = $version
+    }
+    Update-PSModuleManifest @updateArgs
+}
+
+task register-repo-local -Outputs $LocalRepositoryPath {
+    directory $LocalRepositoryPath
+    Register-PSResourceRepository -Name $LocalRepositoryName -Uri $LocalRepositoryPath -Trusted -Confirm:$false -Force:$Force
+}
+
+task install-local register-repo-local, {
+    Install-PSResource $ModuleName -Repository $LocalRepositoryName -Confirm:$false -Scope:$ModuleScope -Reinstall:$Force
+}
+
+task import install-local, {
+    Import-Module $ModuleName -Force:$Force
+}
+
+task import-local build, {
+    Import-Module $moduleManifest -Force:$Force
+}
+
+task publish-local -Inputs (Get-ChildItem $BuildPath) -Outputs (Join-Path $LocalRepositoryPath "${ModuleName}.$($(Import-PowerShellDataFile $moduleManifest).ModuleVersion).nupkg") register-repo-local, {
+    Publish-PSResource -Path $moduleManifest -Repository $LocalRepositoryName -Confirm:$false
+}
+
+task build-local build, publish-local
 
 task clean-build {
     remove $BuildPath
