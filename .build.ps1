@@ -31,6 +31,7 @@ $moduleManifest         = Join-Path $BuildPath "${ModuleName}.psd1"
 $publicPath             = Join-Path $ModulePath 'public'
 $privatePath            = Join-Path $ModulePath 'private'
 $publicFunctionsPath    = Join-Path $publicPath 'functions'
+$publicClassesPath      = Join-Path $publicPath 'classes'
 $privateFunctionsPath   = Join-Path $privatePath 'functions'
 $exportedFunctionPaths  = $publicFunctionsPath
 if ($Public) {
@@ -39,6 +40,21 @@ if ($Public) {
 #endregion Variables
 
 #region Functions
+function Get-ClassesFromFile {
+    param (
+        [Parameter(Mandatory, ValueFromPipeline)]
+        [string] $File
+    )
+    Process {
+      # write-build darkred "in get-classesfromfile. File: $File"
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($File, [ref]$null, [ref]$null)
+        $ast.FindAll({
+            param ($token)
+            $token -is [System.Management.Automation.Language.TypeDefinitionAst]
+        }, $true)
+    }
+}
+
 function New-BuildItem {
     param (
         [Parameter(Mandatory, Position=0)]
@@ -84,21 +100,19 @@ task assemble-script-module prepare-build-dir, {
         Out-File $moduleScript -Append -Force:$Force
 }
 
-task build-functions -If {
-    (Get-ChildItem $exportedFunctionPaths @recurseScriptsParams).Count -gt 0
-} assemble-script-module, {
-    # Function scripts
-    $publicFuncScripts = Get-ChildItem $functionPaths @recurseScriptsParams
-    # Get just the function names as an array
-    $functionList = $publicFuncScripts.BaseName
-
-    # Join  the function names into a comma-separated list
-    # Each function surrounded with apostraphes
-    $functionString = $functionList.foreach({ "'$_'" }) -join ','
-    "Export-ModuleMember -Function ${functionString}" | Out-File $moduleScript -Append -Force:$Force
+task module-classes -If {
+    $(Get-Item "${publicClassesPath}*" |
+        Get-ChildItem @recurseScriptsParams).Count -gt 0
+  } assemble-script-module, {
+    Get-Item "${publicClassesPath}*" |
+        Get-ChildItem @recurseScriptsParams |
+        Get-ClassesFromFile |
+        # foreach { "Register-Class $($_.Name) $(if ($Force) { "-Force" })" } |
+        foreach { "Register-Class -Namespace ${ModuleName} $($_.Name) $(if ($Force) { "-Force" })" } |
+        Out-File $moduleScript -Append -Force:$Force
 }
 
-task build-script-module assemble-script-module, build-functions -Inputs {
+task build-script-module assemble-script-module, module-classes -Inputs {
     Get-ChildItem $publicPath, $privatePath @recurseScriptsParams
 } -Outputs $moduleScript
 
@@ -116,8 +130,9 @@ task populate-manifest -If {
     $updateArgs = @{
         Path = $moduleManifest
         ModuleVersion = $version
+        FunctionsToExport = (Get-ChildItem $exportedFunctionPaths @recurseScriptsParams).BaseName
     }
-    Update-PSModuleManifest @updateArgs -Verbose
+    Update-PSModuleManifest @updateArgs
 }
 
 task register-repo -If $Local -Outputs $LocalRepositoryPath {
@@ -125,7 +140,7 @@ task register-repo -If $Local -Outputs $LocalRepositoryPath {
     Register-PSResourceRepository -Name $LocalRepositoryName -Uri $LocalRepositoryPath -Trusted -Confirm:$false -Force:$Force
 }
 
-task install -If $Local register-repo-local, {
+task install -If $Local register-repo, {
     Install-PSResource $ModuleName -Repository $LocalRepositoryName -Confirm:$false -Scope:$ModuleScope -Reinstall:$Force
 }
 

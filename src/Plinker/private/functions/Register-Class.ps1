@@ -2,7 +2,9 @@ function Register-Class {
     [CmdletBinding()]
     param (
         [Parameter(ValueFromPipeline)]
-        [string] $Name
+        [string] $Name,
+        [string] $Namespace,
+        [switch] $Force
     )
 
     Begin {
@@ -12,13 +14,23 @@ function Register-Class {
     }
     Process {
         foreach ($className in $Name) {
-            $class = ([system.management.automation.pstypename]::new($className)).Type
+            $class = ([System.Management.Automation.PSTypeName]::new($className)).Type
 
-            if (-not $typeAccelerators::Get.ContainsKey($className)) {
-                Write-Verbose "Registering class '$className'"
-
-                $typeAccelerators::Add($className, $class)
+            $accelerator = $className
+            if ($PSBoundParameters.ContainsKey('Namespace')) {
+                $accelerator = "${Namespace}.${className}"
             }
+            if ($typeAccelerators::Get.ContainsKey($accelerator)) {
+                if (-not $Force) {
+                    continue
+                }
+
+                $typeAccelerators::Remove($accelerator)
+            }
+
+            Write-Verbose "Registering class '$accelerator'"
+
+            $typeAccelerators::Add($accelerator, $class)
         }
     }
 }
