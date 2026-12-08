@@ -2,7 +2,8 @@ param (
     [string] $ModuleName = "Plinker",
     [string] $BuildPath = "./_build",
     [string] $ModulePath = "./src/Plinker",
-    [switch] $Public
+    [switch] $Public,
+    [switch] $Force
 )
 #region Variables
 $recurseScriptsParams = @{
@@ -29,66 +30,40 @@ if ($Public) {
 function New-BuildItem {
     param (
         [Parameter(Mandatory, Position=0)]
-        [string] $Input,
+        [string] $Path,
         [Parameter(Position=1)]
-        [object[]] $Jobs,
-        [ValidateSet(
-          'File',
-          'Directory'
-        )]
+        [ValidateSet('File', 'Directory')]
         [string] $Type = 'File',
-        [object] $Source
+        [boolean] $Force = $script:Force,
+        [ConsoleColor] $Color = 'DarkMagenta',
+        [ConsoleColor] $SkippedColor = 'DarkGray'
     )
+    $message = "$Type $Path"
     $pathTypes = @{
         File = 'Leaf'
         Directory = 'Container'
     }
-    $jobsList = @(
-      [ScriptBlock]::Create("New-Item $Input -ItemType $($pathTypes[$Type])")
-    )
-    if ($PSBoundParameters.ContainsKey('Jobs')) {
-        $jobsList += $Jobs
+    if (Test-Path $Path -PathType $pathTypes[$Type]) {
+        Write-Build $SkippedColor "$message skipped."
+        return
     }
-    $taskSource = $MyInvocation
-    if ($PSBoundParameters.ContainsKey('Source')) {
-        $taskSource = $Source
-    }
-    $params = @{
-        Name = $Input
-        Source = $taskSource
-        Jobs = $jobsList
-    }
-    task @params
-}
-function file {
-    param (
-        [Parameter(Mandatory, Position=0)]
-        [string] $Input,
-        [Parameter(Position=1)]
-        [object[]] $Jobs
-    )
-    $PSBoundParameters.Source = $MyInvocation
-    echo "Input: $Input"
-    echo $PSBoundParameters
-    New-BuildItem -Type File @PSBoundParameters
-}
-function directory {
-    param (
-        [Parameter(Mandatory, Position=0)]
-        [string] $Input,
-        [Parameter(Position=1)]
-        [object[]] $Jobs
-    )
-    $PSBoundParameters.Source = $MyInvocation
-    New-BuildItem -Type Directory @PSBoundParameters
-}
-#endregion Functions
 
-task build clean-build, prepare-build-dir, build-script-module, something
+    Write-Build $Color $message
+    New-Item -ItemType $Type $Path -Force:$Force | Out-Null
+}
+function file($File) {
+    New-BuildItem -Type File $File
+}
+function directory($Directory) {
+    New-BuildItem -Type Directory $Directory
+}
+#endregion Funcitions
+
+task build prepare-build-dir, build-script-module
 
 task prepare-build-dir -Outputs $BuildPath, $moduleScript {
-    New-Item $BuildPath -ItemType Directory -Force:$Force | Out-Null
-    New-Item $moduleScript -ItemType File -Force:$Force | Out-Null
+    directory $BuildPath
+    file $moduleScript
 }
 
 task assemble-script-module prepare-build-dir, {
@@ -121,4 +96,3 @@ task clean-build {
 
 task clean clean-build
 
-file foo
