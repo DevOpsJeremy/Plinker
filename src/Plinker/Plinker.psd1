@@ -9,7 +9,6 @@
     VariablesToExport = '*'
     AliasesToExport = @()
     PrivateData = @{
-        PSData = @{
-        } # End of PSData hashtable
-    } # End of PrivateData hashtable
+        PSData = @{}
+    }
 }
